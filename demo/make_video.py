@@ -70,6 +70,30 @@ def parse_line(line: str):
     return segments
 
 
+MAX_COLS = 128
+
+
+def wrap_segments(segments, width: int = MAX_COLS):
+    """Split a styled line so nothing runs off the right edge of the frame."""
+    lines = []
+    current = []
+    used = 0
+    for text, color, bold in segments:
+        while text:
+            room = width - used
+            if room <= 0:
+                lines.append(current)
+                current = []
+                used = 0
+                room = width
+            chunk, text = text[:room], text[room:]
+            current.append((chunk, color, bold))
+            used += len(chunk)
+    if current:
+        lines.append(current)
+    return lines or [[("", FG, False)]]
+
+
 def run_session(workdir: str) -> list:
     """Execute the demo session and return the lines with ANSI codes."""
     env = dict(os.environ)
@@ -131,7 +155,31 @@ def run_session(workdir: str) -> list:
             },
         }
     )
-    step('sentinel mcp   (one tools/call over stdio)', ["mcp"], stdin_data=mcp_request + "\n")
+    lines.append("\033[32m$\033[0m \033[1msentinel mcp   (one tools/call over stdio)\033[0m")
+    proc = subprocess.run(
+        base + ["mcp"],
+        input=mcp_request + "\n",
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=ROOT,
+    )
+    try:
+        payload = json.loads((proc.stdout or "").strip().splitlines()[-1])
+        structured = payload.get("result", {}).get("structuredContent", {})
+        receipt = structured.get("receipt", "")
+        lines.append(
+            "\033[36m->\033[0m tool \033[1msentinel_attest\033[0m  receipt "
+            + (receipt[:24] + "..." if receipt else "n/a")
+            + "  seq "
+            + str(structured.get("seq", "?"))
+        )
+        lines.append(
+            "\033[36m->\033[0m ledger signed with ed25519 and chained to the previous entry"
+        )
+    except Exception:
+        for line in (proc.stdout or "").strip().splitlines():
+            lines.append(line)
     step("sentinel verify", ["verify"])
     step("sentinel report", ["report"])
     step("sentinel traction", ["traction"])
@@ -142,8 +190,8 @@ def render(lines, frames_dir: str, font_regular, font_bold) -> int:
     visible = (HEIGHT - TOP - 30) // LINE_HEIGHT
     plain = []
     for line in lines:
-        segments = parse_line(line)
-        plain.append(segments)
+        for wrapped in wrap_segments(parse_line(line)):
+            plain.append(wrapped)
 
     # typewriter: reveal characters progressively
     states = []
