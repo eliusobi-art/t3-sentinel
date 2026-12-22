@@ -1,0 +1,45 @@
+# Sentinel default policy - least privilege for AI agents.
+#
+# Rules are evaluated top to bottom; a request that matches no rule is DENIED.
+# Obligations travel with the decision and must be honoured by the caller:
+#   redact_before_log  -> personal data must be redacted before it is stored
+#   vault_request      -> the raw value must be processed inside the sealed vault
+#   human_review       -> a human must approve before the action continues
+#   never_store_raw    -> raw values are never written to the ledger
+
+version: "1.0"
+default_data_class: internal
+
+rules:
+  - agents:
+      - researcher
+      - "did:t3n:agent-*"
+    actions: [read, search, scrub, attest]
+    data_classes: [public, internal]
+    scopes: [docs, web]
+    obligations: [redact_before_log]
+    reason: "research agents may read non-personal business data"
+
+  - agents:
+      - curator
+    actions: [scrub, export, attest, vault_request]
+    data_classes: [public, internal, pii]
+    scopes: [vault, docs]
+    obligations: [redact_before_log, vault_request, human_review]
+    reason: "curator may hand personal data to the sealed vault for processing"
+
+  - agents:
+      - owner
+      - admin
+    actions: [read, write, search, scrub, export, attest, vault_request, call_agent]
+    data_classes: [public, internal, pii, secret]
+    scopes: [docs, web, vault, admin]
+    obligations: [never_store_raw]
+    reason: "human owner holds the full scope"
+
+  - agents: ["*"]
+    actions: [scrub, attest]
+    data_classes: [public]
+    scopes: []
+    obligations: [redact_before_log]
+    reason: "everyone may scrub text and request a signed receipt"
